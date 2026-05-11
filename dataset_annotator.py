@@ -276,12 +276,22 @@ def save_annotated(loader, ann: AnnotationState, out_dir: str, progress_cb=None)
         cap_src = cv2.VideoCapture(os.path.join(loader.data_dir, loader.ep["mp4"]))
         own_cap = True
 
+    current_pos = int(cap_src.get(cv2.CAP_PROP_POS_FRAMES)) if cap_src is not None else -1
+
     for idx, orig in enumerate(needed):
         if progress_cb:
             progress_cb(idx, len(needed) + 1, "MP4 작성 중...")
         if cap_src is not None:
-            cap_src.set(cv2.CAP_PROP_POS_FRAMES, orig)
-            ret, frame = cap_src.read()
+            if current_pos != orig:
+                if 0 < orig - current_pos <= 30:
+                    for _ in range(orig - current_pos):
+                        cap_src.grab()
+                else:
+                    cap_src.set(cv2.CAP_PROP_POS_FRAMES, orig)
+                current_pos = orig
+
+            ret, frame = cap_src.read()  
+            current_pos += 1
             frame = _center_crop_square(frame) if ret else np.zeros((FH, FW, 3), np.uint8)
         else:
             frame = np.zeros((FH, FW, 3), np.uint8)
@@ -854,7 +864,7 @@ class MainWindow(QMainWindow):
 
         r_cs = QHBoxLayout()
         btn_cs = _nf_btn("◀  현재→시작", self._crop_start_here)
-        btn_ce = _nf_btn("현재→끝  ▶",  self._crop_end_here)
+        btn_ce = _nf_btn("현재→끝 ▶ (4)",  self._crop_end_here)
         r_cs.addWidget(btn_cs); r_cs.addWidget(btn_ce)
         cgv.addLayout(r_cs); rv.addWidget(cgrp)
 
@@ -866,8 +876,8 @@ class MainWindow(QMainWindow):
             row = QHBoxLayout()
             lbl = QLabel(f"{nm}: -"); lbl.setStyleSheet("font-size:10px;")
             self._bnd_lbls.append(lbl)
-            btn = _nf_btn("현재로", lambda _, idx=i: self._bnd_here(idx))
-            btn.setFixedWidth(52)
+            btn = _nf_btn(f"현재로 ({i+1})", lambda _, idx=i: self._bnd_here(idx))
+            btn.setFixedWidth(65)
             row.addWidget(lbl); row.addWidget(btn); tgv.addLayout(row)
         cleg = QHBoxLayout()
         for tk, qc in TASK_COLORS.items():
@@ -880,8 +890,8 @@ class MainWindow(QMainWindow):
         pgv  = QVBoxLayout(pgrp)
         self._ins_lbl = QLabel("삽입점: 미설정"); self._ins_lbl.setStyleSheet("font-size:10px;color:#9f9;")
         self._ext_lbl = QLabel("추출점: 미설정"); self._ext_lbl.setStyleSheet("font-size:10px;color:#9f9;")
-        btn_ins = _nf_btn("🟢  삽입점 클릭 설정", lambda: self._enter_click("insertion"))
-        btn_ext = _nf_btn("🟢  추출점 클릭 설정", lambda: self._enter_click("extraction"))
+        btn_ins = _nf_btn("🟢  삽입점 클릭 설정 (Q)", lambda: self._enter_click("insertion"))
+        btn_ext = _nf_btn("🟢  추출점 클릭 설정 (W)", lambda: self._enter_click("extraction"))
         pgv.addWidget(btn_ins); pgv.addWidget(self._ins_lbl)
         pgv.addWidget(btn_ext); pgv.addWidget(self._ext_lbl)
         rcl = QHBoxLayout()
@@ -895,7 +905,7 @@ class MainWindow(QMainWindow):
         # 저장
         sgrp = QGroupBox("④ 저장")
         sgv  = QVBoxLayout(sgrp)
-        self._save_btn = _nf_btn("💾  어노테이션 저장 (H5 + MP4)", self._save)
+        self._save_btn = _nf_btn("💾  어노테이션 저장 (H5 + MP4) (S)", self._save)
         self._save_btn.setFixedHeight(36)
         sgv.addWidget(self._save_btn)
         self._out_lbl = QLabel("출력:\nannotated_datasets/...")
@@ -1174,19 +1184,41 @@ class MainWindow(QMainWindow):
     # ─── 키보드 ──────────────────────────────────────────────────────────────
     def eventFilter(self, obj, event):
         """
-        앱 레벨에서 Space를 먼저 가로채 재생/정지로만 처리한다.
-        포커스된 버튼이 Space를 받아 클릭되는 현상을 원천 차단.
+        앱 레벨에서 단축키를 먼저 가로채 처리한다.
+        QListWidget 등에서 키 이벤트를 먹어버리는 현상을 방지.
         """
         from PyQt6.QtCore import QEvent
-        if (event.type() == QEvent.Type.KeyPress and
-                event.key() == Qt.Key.Key_Space):
-            self._toggle_play()
-            return True        # 이벤트 소비 — 버튼에 전달 안 됨
-        return False           # 나머지는 정상 처리
+        if event.type() == QEvent.Type.KeyPress:
+            k = event.key()
+            if k == Qt.Key.Key_Space:
+                self._toggle_play()
+                return True
+            elif k == Qt.Key.Key_Q:
+                self._enter_click("insertion")
+                return True
+            elif k == Qt.Key.Key_W:
+                self._enter_click("extraction")
+                return True
+            elif k == Qt.Key.Key_1:
+                self._bnd_here(0)
+                return True
+            elif k == Qt.Key.Key_2:
+                self._bnd_here(1)
+                return True
+            elif k == Qt.Key.Key_3:
+                self._bnd_here(2)
+                return True
+            elif k == Qt.Key.Key_4:
+                self._crop_end_here()
+                return True
+            elif k == Qt.Key.Key_S:
+                self._save()
+                return True
+        return False
 
     def keyPressEvent(self, e: QKeyEvent):
         k = e.key()
-        # Space는 eventFilter에서 처리하므로 여기선 제외
+        # 주요 단축키(Space, Q, W, 1, 2, 3)는 eventFilter에서 먼저 가로챔
         if   k == Qt.Key.Key_Escape:               self._exit_click(); self._refresh_frame()
         elif k == Qt.Key.Key_Right:                self._seek_rel(1)
         elif k == Qt.Key.Key_Left:                 self._seek_rel(-1)
